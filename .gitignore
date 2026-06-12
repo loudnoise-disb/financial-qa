@@ -21,6 +21,9 @@ node_modules/
 backend/storage/sessions/*.jsonl
 backend/storage/files/*
 backend/storage/parsed/*.json
+backend/storage/parsed/*/
+backend/answer*.csv
+backend/test_answer*.csv
 
 # Keep directory structure
 !backend/storage/sessions/.gitkeep

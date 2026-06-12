@@ -30,12 +30,18 @@ def create_session_with_message():
     content = data['content']
     deep_thinking = data.get('deepThinking', False)
     file_ids = data.get('fileIds', [])
+    domain = data.get('domain')
+    doc_ids = data.get('docIds')
+    options = data.get('options')
 
     service = MessageService()
     generator = service.create_session_with_message(
         content=content,
         deep_thinking=deep_thinking,
-        file_ids=file_ids
+        file_ids=file_ids,
+        domain=domain,
+        doc_ids=doc_ids,
+        options=options,
     )
     return sse_response(generator)
 
@@ -64,6 +70,9 @@ def send_message(session_id: str):
     content = data.get('content', '')
     deep_thinking = data.get('deepThinking', False)
     file_ids = data.get('fileIds', [])
+    domain = data.get('domain')
+    doc_ids = data.get('docIds')
+    options = data.get('options')
 
     if not content and not file_ids:
         return jsonify({
@@ -76,7 +85,10 @@ def send_message(session_id: str):
         session_id=session_id,
         content=content,
         deep_thinking=deep_thinking,
-        file_ids=file_ids
+        file_ids=file_ids,
+        domain=domain,
+        doc_ids=doc_ids,
+        options=options,
     )
     return sse_response(generator)
 

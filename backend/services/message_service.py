@@ -23,10 +23,18 @@ class MessageService:
     def __init__(self):
         self.store = JSONLStore(config.SESSION_DIR)
 
-    def create_session_with_message(self, content: str, deep_thinking: bool = False, file_ids: list = None):
+    def create_session_with_message(
+        self, content: str, deep_thinking: bool = False, file_ids: list = None,
+        domain: str = None, doc_ids: list = None, options: dict = None,
+    ):
         """
         创建会话 + 发送首条消息 + SSE 流式回复。
         生成器逐条 yield SSE 事件字符串。
+
+        新增参数（支持优化方案的三阶段流水线）：
+        - domain: 领域名称
+        - doc_ids: 目标文档 ID 列表
+        - options: 选项字典（用于多选题）
         """
         file_ids = file_ids or []
 
@@ -42,6 +50,8 @@ class MessageService:
             'title': title,
             'createdAt': now,
             'deepThinking': deep_thinking,
+            'domain': domain,
+            'docIds': doc_ids,
         }
         self.store.append(session_id, session_meta)
 
@@ -53,7 +63,10 @@ class MessageService:
             'role': 'user',
             'content': content,
             'deepThinking': deep_thinking,
-            'files': [],  # TODO: 关联 file_ids 的元信息
+            'domain': domain,
+            'docIds': doc_ids,
+            'options': options,
+            'files': [],
             'timestamp': now,
         }
         self.store.append(session_id, user_msg_record)
@@ -66,9 +79,15 @@ class MessageService:
             deep_thinking=deep_thinking,
             file_ids=file_ids,
             is_new_session=True,
+            domain=domain,
+            doc_ids=doc_ids,
+            options=options,
         )
 
-    def send_message(self, session_id: str, content: str, deep_thinking: bool = False, file_ids: list = None):
+    def send_message(
+        self, session_id: str, content: str, deep_thinking: bool = False, file_ids: list = None,
+        domain: str = None, doc_ids: list = None, options: dict = None,
+    ):
         """
         在已有会话中发送消息 + SSE 流式回复。
         """
@@ -83,6 +102,9 @@ class MessageService:
             'role': 'user',
             'content': content,
             'deepThinking': deep_thinking,
+            'domain': domain,
+            'docIds': doc_ids,
+            'options': options,
             'files': [],
             'timestamp': now,
         }
@@ -96,23 +118,45 @@ class MessageService:
             deep_thinking=deep_thinking,
             file_ids=file_ids,
             is_new_session=False,
+            domain=domain,
+            doc_ids=doc_ids,
+            options=options,
         )
 
-    def _stream_response(self, session_id, session_meta, content, deep_thinking, file_ids, is_new_session):
+    def _stream_response(
+        self, session_id, session_meta, content, deep_thinking, file_ids, is_new_session,
+        domain=None, doc_ids=None, options=None,
+    ):
         """
         核心 SSE 流生成器。
 
-        流程：
-        1. yield session_created 事件（仅新会话）
-        2. yield start 事件
-        3. 调用智能体系统获取回答
-        4. 逐 chunk yield thinking/content 事件
-        5. yield sources 事件
-        6. yield done 事件
-        7. 将完整的 assistant 消息写入 JSONL
+        路由策略：
+        - 如果提供了 domain/doc_ids/options → 使用新的 Orchestrator 三阶段流水线
+        - 否则 → 使用旧的 run_agent_graph 流程（向后兼容）
         """
-        # 导入智能体系统
-        from agents.graph import run_agent_graph
+        # 选择智能体后端
+        use_orchestrator = bool(domain or doc_ids or options)
+
+        if use_orchestrator:
+            from agents.orchestrator import run_orchestrator
+            agent_fn = lambda cancel_event: run_orchestrator(
+                question=content,
+                history=self._get_history(session_id),
+                domain=domain,
+                doc_ids=doc_ids,
+                options=options,
+                deep_thinking=deep_thinking,
+                cancel_event=cancel_event,
+            )
+        else:
+            from agents.graph import run_agent_graph
+            agent_fn = lambda cancel_event: run_agent_graph(
+                question=content,
+                history=self._get_history(session_id),
+                deep_thinking=deep_thinking,
+                file_ids=file_ids,
+                cancel_event=cancel_event,
+            )
 
         # 1. 新会话：先发送 session_created 事件
         if is_new_session and session_meta:
@@ -136,13 +180,7 @@ class MessageService:
         now = datetime.now(timezone.utc).isoformat()
 
         try:
-            for event_type, event_data in run_agent_graph(
-                question=content,
-                history=self._get_history(session_id),
-                deep_thinking=deep_thinking,
-                file_ids=file_ids,
-                cancel_event=cancel_event,
-            ):
+            for event_type, event_data in agent_fn(cancel_event):
                 # 检查是否被中止
                 if cancel_event.is_set():
                     # 保存已生成的部分内容
