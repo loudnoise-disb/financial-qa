@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+
+# Node.js
+node_modules/
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
+
+# Environment / Secrets
+.env
+
+# Backend runtime data
+backend/storage/sessions/*.jsonl
+backend/storage/files/*
+backend/storage/parsed/*.json
+
+# Keep directory structure
+!backend/storage/sessions/.gitkeep
+!backend/storage/files/.gitkeep
+!backend/storage/parsed/.gitkeep
+
+# Vite
+financial-qa-ui/dist/
